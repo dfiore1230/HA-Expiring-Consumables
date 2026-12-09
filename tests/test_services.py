@@ -74,7 +74,7 @@ def _setup_modules(monkeypatch):
     monkeypatch.setitem(sys.modules, "homeassistant.const", const_module)
 
 
-def test_set_expiry_date_updates_start(monkeypatch):
+def test_expiry_override_and_replacement(monkeypatch):
     _setup_modules(monkeypatch)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"))
     import importlib
@@ -122,5 +122,21 @@ def test_set_expiry_date_updates_start(monkeypatch):
     import asyncio
     asyncio.run(services["set_expiry_date"](call))
 
-    assert entry.options[CONF_START_DATE] == "2024-01-11"
+    assert entry.options[CONF_START_DATE] == "2024-01-01"
     assert entry.options[CONF_DURATION_DAYS] == 30
+    assert entry.options[const.CONF_EXPIRY_DATE_OVERRIDE] == "2024-02-10"
+
+    entry.options.update({
+        const.CONF_SCHEDULE: const.SCHEDULE_MONTH_WEEKDAY,
+        const.CONF_WEEKDAY: 2, const.CONF_WEEK_ORDINAL: 2,
+    })
+    asyncio.run(services["mark_replaced"](Call({"entity_id": "sensor.test"})))
+    assert entry.options[CONF_START_DATE] == dt.date.today().isoformat()
+    assert entry.options[const.CONF_EXPIRY_DATE_OVERRIDE] is None
+    assert entry.options[const.CONF_SCHEDULE] == const.SCHEDULE_MONTH_WEEKDAY
+    assert entry.options[const.CONF_WEEKDAY] == 2
+    assert entry.options[const.CONF_WEEK_ORDINAL] == 2
+
+    asyncio.run(services["set_duration"](Call({"entity_id": "sensor.test", "duration_days": 14})))
+    assert entry.options[const.CONF_SCHEDULE] == const.SCHEDULE_INTERVAL
+    assert entry.options[CONF_DURATION_DAYS] == 14

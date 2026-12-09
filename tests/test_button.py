@@ -120,3 +120,26 @@ def test_button_does_not_restore_last_state(monkeypatch):
     asyncio.run(button.async_added_to_hass())
 
     assert button.state == "idle"
+
+
+def test_button_replacement_clears_override_and_preserves_schedule(monkeypatch):
+    core, config_entries = _setup_modules(monkeypatch)
+    from consumable_expiration.button import MarkReplacedButton
+    from consumable_expiration.const import (
+        CONF_START_DATE, CONF_EXPIRY_DATE_OVERRIDE, CONF_SCHEDULE,
+        CONF_MONTH_DAY, SCHEDULE_MONTH_DAY,
+    )
+    import datetime as dt
+
+    hass = core.HomeAssistant()
+    entry = config_entries.ConfigEntry()
+    entry.options = {
+        CONF_START_DATE: "2024-01-01", CONF_EXPIRY_DATE_OVERRIDE: "2024-02-02",
+        CONF_SCHEDULE: SCHEDULE_MONTH_DAY, CONF_MONTH_DAY: 1,
+    }
+    hass.config_entries.async_update_entry = lambda entry, options: setattr(entry, "options", options)
+    asyncio.run(MarkReplacedButton(hass, entry).async_press())
+    assert entry.options[CONF_START_DATE] == dt.date.today().isoformat()
+    assert entry.options[CONF_EXPIRY_DATE_OVERRIDE] is None
+    assert entry.options[CONF_SCHEDULE] == SCHEDULE_MONTH_DAY
+    assert entry.options[CONF_MONTH_DAY] == 1

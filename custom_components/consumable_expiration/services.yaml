@@ -17,7 +17,7 @@ set_start_date:
 
 set_duration:
   name: Set duration (days)
-  description: Update the duration in days for a consumable entity
+  description: Set the duration and switch to an every-N-days schedule
   fields:
     entity_id:
       description: Sensor entity to update
@@ -35,7 +35,7 @@ set_duration:
 
 mark_replaced:
   name: Mark replaced today
-  description: Sets the start date to today
+  description: Sets the start date to today and clears the expiry override
   fields:
     entity_id:
       description: Sensor entity to update
@@ -45,7 +45,7 @@ mark_replaced:
 
 set_expiry_date:
   name: Set expiry date
-  description: Set the expiry/due date for a consumable entity (YYYY-MM-DD)
+  description: Override the next due date without changing the replacement date or schedule
   fields:
     entity_id:
       description: Sensor entity to update

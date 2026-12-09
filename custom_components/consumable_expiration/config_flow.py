@@ -1,8 +1,6 @@
-
 from __future__ import annotations
 
 import datetime as dt
-import logging
 from typing import Any
 
 import voluptuous as vol
@@ -13,296 +11,190 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .const import (
-    DOMAIN,
-    CONF_NAME,
-    CONF_ITEM_TYPE,
-    CONF_DURATION_DAYS,
-    CONF_START_DATE,
-    CONF_EXPIRY_DATE_OVERRIDE,
-    CONF_ICON,
-    DEFAULT_ICON_MAP,
+    DOMAIN, CONF_NAME, CONF_ITEM_TYPE, CONF_DURATION_DAYS, CONF_START_DATE,
+    CONF_EXPIRY_DATE_OVERRIDE, CONF_ICON, DEFAULT_ICON_MAP, CONF_SCHEDULE,
+    CONF_MONTH_DAY, CONF_WEEKDAY, CONF_WEEK_ORDINAL, SCHEDULE_INTERVAL,
+    SCHEDULE_MONTH_DAY, SCHEDULE_MONTH_WEEKDAY,
 )
+from .util import merge_entry_options, scheduled_due_date
 
-_LOGGER = logging.getLogger(__name__)
+
+def _defaults(entry: config_entries.ConfigEntry | None = None) -> dict[str, Any]:
+    values = {
+        CONF_NAME: "", CONF_DURATION_DAYS: 90,
+        CONF_START_DATE: dt.date.today().isoformat(),
+        CONF_SCHEDULE: SCHEDULE_INTERVAL, CONF_MONTH_DAY: 1,
+        CONF_WEEKDAY: "0", CONF_WEEK_ORDINAL: "1",
+    }
+    if entry is not None:
+        values.update(entry.data)
+        values.update(entry.options)
+    values[CONF_WEEKDAY] = str(values[CONF_WEEKDAY])
+    values[CONF_WEEK_ORDINAL] = str(values[CONF_WEEK_ORDINAL])
+    return values
+
+
+def _schema(values: dict[str, Any]) -> vol.Schema:
+    def optional(key):
+        value = values.get(key)
+        if key == CONF_EXPIRY_DATE_OVERRIDE and value is not None:
+            return vol.Optional(key, description={"suggested_value": value})
+        return vol.Optional(key, default=value) if value is not None else vol.Optional(key)
+
+    def select(options, custom=False):
+        return selector.SelectSelector(selector.SelectSelectorConfig(
+            options=options, mode=selector.SelectSelectorMode.DROPDOWN,
+            custom_value=custom,
+        ))
+
+    def number(minimum, maximum):
+        return selector.NumberSelector(selector.NumberSelectorConfig(
+            min=minimum, max=maximum, step=1, mode=selector.NumberSelectorMode.BOX,
+        ))
+
+    return vol.Schema({
+        vol.Required(CONF_NAME, default=values[CONF_NAME]): selector.TextSelector(),
+        optional(CONF_ITEM_TYPE): select(sorted(DEFAULT_ICON_MAP), custom=True),
+        optional(CONF_ICON): selector.IconSelector(),
+        optional(CONF_SCHEDULE): select([
+            {"value": SCHEDULE_INTERVAL, "label": "Every N days"},
+            {"value": SCHEDULE_MONTH_DAY, "label": "Day of each month"},
+            {"value": SCHEDULE_MONTH_WEEKDAY, "label": "Weekday of each month"},
+        ]),
+        optional(CONF_DURATION_DAYS): number(1, 1825),
+        optional(CONF_MONTH_DAY): number(1, 31),
+        optional(CONF_WEEK_ORDINAL): select([
+            {"value": str(value), "label": label}
+            for value, label in [(1, "First"), (2, "Second"), (3, "Third"),
+                                 (4, "Fourth"), (-1, "Last")]
+        ]),
+        optional(CONF_WEEKDAY): select([
+            {"value": str(value), "label": label}
+            for value, label in enumerate([
+                "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                "Saturday", "Sunday",
+            ])
+        ]),
+        optional(CONF_START_DATE): selector.DateSelector(),
+        optional(CONF_EXPIRY_DATE_OVERRIDE): selector.DateSelector(),
+    })
+
+
+def _normalize(
+    user_input: dict[str, Any], values: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    merged = values | {key: value for key, value in user_input.items() if value is not None}
+    errors: dict[str, str] = {}
+    name = merged[CONF_NAME].strip()
+    if not name:
+        errors[CONF_NAME] = "invalid_name"
+    item_type = merged.get(CONF_ITEM_TYPE)
+    if item_type:
+        item_type = item_type.strip()
+    data = {
+        CONF_NAME: name, CONF_ITEM_TYPE: item_type,
+        CONF_ICON: merged.get(CONF_ICON) or DEFAULT_ICON_MAP.get(
+            (item_type or name).lower()
+        ),
+    }
+    options = {
+        key: merged[key] for key in (
+            CONF_SCHEDULE, CONF_DURATION_DAYS, CONF_MONTH_DAY,
+            CONF_WEEKDAY, CONF_WEEK_ORDINAL, CONF_START_DATE,
+        )
+    }
+    options[CONF_EXPIRY_DATE_OVERRIDE] = None
+    for key, minimum, maximum in (
+        (CONF_DURATION_DAYS, 1, 1825), (CONF_MONTH_DAY, 1, 31),
+        (CONF_WEEKDAY, 0, 6), (CONF_WEEK_ORDINAL, -1, 4),
+    ):
+        try:
+            value = float(options[key])
+            if not value.is_integer() or not minimum <= value <= maximum:
+                raise ValueError
+            options[key] = int(value)
+            if key == CONF_WEEK_ORDINAL and value == 0:
+                raise ValueError
+        except (ValueError, TypeError, OverflowError):
+            errors[key] = "invalid_duration" if key == CONF_DURATION_DAYS else "invalid_schedule"
+    if options[CONF_SCHEDULE] not in (
+        SCHEDULE_INTERVAL, SCHEDULE_MONTH_DAY, SCHEDULE_MONTH_WEEKDAY,
+    ):
+        errors[CONF_SCHEDULE] = "invalid_schedule"
+    # An omitted/cleared override returns this consumable to its normal schedule.
+    for key, value in (
+        (CONF_START_DATE, merged[CONF_START_DATE]),
+        (CONF_EXPIRY_DATE_OVERRIDE, user_input.get(CONF_EXPIRY_DATE_OVERRIDE)),
+    ):
+        if key == CONF_EXPIRY_DATE_OVERRIDE and not value:
+            continue
+        try:
+            options[key] = dt.date.fromisoformat(str(value)).isoformat()
+        except (ValueError, TypeError):
+            errors[key] = "invalid_date"
+    if not errors:
+        try:
+            scheduled_due_date(options)
+        except (ValueError, OverflowError):
+            errors[CONF_START_DATE] = "invalid_date"
+    return data, options, errors
 
 
 class ConsumableConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
-    def __init__(self) -> None:
-        """Store defaults shown to the user so we can detect changes."""
-        self._start_date_default: dt.date | None = None
-        self._duration_default: int = 90
-
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        values = _defaults()
         errors = {}
         if user_input is not None:
-            # Normalize values
-            name = user_input[CONF_NAME].strip()
-            item_type = user_input.get(CONF_ITEM_TYPE)
-            icon = user_input.get(CONF_ICON)
-            duration = int(user_input[CONF_DURATION_DAYS])
-            start_date = user_input.get(CONF_START_DATE)
-            expiry_override = user_input.get(CONF_EXPIRY_DATE_OVERRIDE)
-
-            if isinstance(start_date, str):
-                start_date = dt.date.fromisoformat(start_date)
-            if isinstance(expiry_override, str):
-                expiry_override = dt.date.fromisoformat(expiry_override)
-
-            if expiry_override:
-                default_due = None
-                if self._start_date_default is not None:
-                    default_due = self._start_date_default + dt.timedelta(
-                        days=self._duration_default
-                    )
-                if default_due is not None and expiry_override != default_due:
-                    start_date = expiry_override - dt.timedelta(days=duration)
-
-            if duration < 1:
-                errors["base"] = "invalid_duration"
-            else:
-                if not icon:
-                    # default from item_type, else try by name
-                    if item_type and item_type in DEFAULT_ICON_MAP:
-                        icon = DEFAULT_ICON_MAP[item_type]
-                    else:
-                        icon = DEFAULT_ICON_MAP.get(name.lower())
-                data = {
-                    CONF_NAME: name,
-                    CONF_ITEM_TYPE: item_type,
-                    CONF_ICON: icon,
-                    # Keep duration/start_date in options so they can be changed later easily
-                }
-                options = {
-                    CONF_DURATION_DAYS: duration,
-                    CONF_START_DATE: start_date.isoformat()
-                    if hasattr(start_date, "isoformat")
-                    else str(start_date),
-                }
-                return self.async_create_entry(title=name, data=data, options=options)
-
-        today = dt.date.today()
-        self._start_date_default = today
-        self._duration_default = 90
-        due_date = today + dt.timedelta(days=self._duration_default)
-
-        schema = vol.Schema({
-            vol.Required(CONF_NAME): selector.TextSelector(),
-            vol.Optional(CONF_ITEM_TYPE): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=list(DEFAULT_ICON_MAP.keys()),
-                    mode=selector.SelectSelectorMode.DROPDOWN
-                )
-            ),
-            vol.Optional(CONF_ICON): selector.IconSelector(),
-            vol.Required(CONF_DURATION_DAYS, default=self._duration_default): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1, max=1825, step=1, mode=selector.NumberSelectorMode.BOX)
-            ),
-            vol.Required(CONF_START_DATE, default=today): selector.DateSelector(),
-            vol.Optional(CONF_EXPIRY_DATE_OVERRIDE, default=due_date): selector.DateSelector(),
-        })
-
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+            data, options, errors = _normalize(user_input, values)
+            if not errors:
+                return self.async_create_entry(title=data[CONF_NAME], data=data, options=options)
+            values.update(user_input)
+            values[CONF_EXPIRY_DATE_OVERRIDE] = user_input.get(CONF_EXPIRY_DATE_OVERRIDE)
+        return self.async_show_form(step_id="user", data_schema=_schema(values), errors=errors)
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Allow reconfiguration of an existing entry."""
-
-        entry_id = self.context.get("entry_id")
-        entry = self.hass.config_entries.async_get_entry(entry_id) if entry_id else None
-        if not entry:
-            return self.async_abort(reason="entry_not_found")
-
+        entry = self._get_reconfigure_entry()
+        values = _defaults(entry)
         errors = {}
-        data = entry.data
-        options = entry.options
-
-        try:
-            current_start = options.get(CONF_START_DATE) or data.get(CONF_START_DATE)
-            if isinstance(current_start, str):
-                current_start = dt.date.fromisoformat(current_start)
-            if not isinstance(current_start, dt.date):
-                current_start = dt.date.today()
-        except Exception:
-            current_start = dt.date.today()
-
-        current_duration = int(
-            options.get(CONF_DURATION_DAYS, data.get(CONF_DURATION_DAYS, 90))
-        )
-        self._start_date_default = current_start
-        self._duration_default = current_duration
-        due_date = current_start + dt.timedelta(days=current_duration)
-
         if user_input is not None:
-            name = user_input[CONF_NAME].strip()
-            item_type = user_input.get(CONF_ITEM_TYPE)
-            icon = user_input.get(CONF_ICON)
-            duration = int(user_input[CONF_DURATION_DAYS])
-            start_date = user_input.get(CONF_START_DATE)
-            expiry_override = user_input.get(CONF_EXPIRY_DATE_OVERRIDE)
-
-            if isinstance(start_date, str):
-                start_date = dt.date.fromisoformat(start_date)
-            if isinstance(expiry_override, str):
-                expiry_override = dt.date.fromisoformat(expiry_override)
-
-            if expiry_override:
-                default_due = current_start + dt.timedelta(days=current_duration)
-                if expiry_override != default_due:
-                    start_date = expiry_override - dt.timedelta(days=duration)
-
-            if duration < 1:
-                errors["base"] = "invalid_duration"
-            else:
-                if not icon:
-                    if item_type and item_type in DEFAULT_ICON_MAP:
-                        icon = DEFAULT_ICON_MAP[item_type]
-                    else:
-                        icon = DEFAULT_ICON_MAP.get(name.lower())
-
-                updated_data = {
-                    CONF_NAME: name,
-                    CONF_ITEM_TYPE: item_type,
-                    CONF_ICON: icon,
-                }
-                updated_options = {
-                    CONF_DURATION_DAYS: duration,
-                    CONF_START_DATE: start_date.isoformat()
-                    if hasattr(start_date, "isoformat")
-                    else str(start_date),
-                }
+            data, options, errors = _normalize(user_input, values)
+            if not errors:
                 self.hass.config_entries.async_update_entry(
-                    entry,
-                    data=updated_data,
-                    options=updated_options,
+                    entry, title=data[CONF_NAME], data={**entry.data, **data},
+                    options=merge_entry_options(entry, **options),
                 )
-                return self.async_create_entry(
-                    title=name,
-                    data=updated_data,
-                    options=updated_options,
-                )
-
-        schema = vol.Schema({
-            vol.Required(CONF_NAME, default=data.get(CONF_NAME)): selector.TextSelector(),
-            vol.Optional(CONF_ITEM_TYPE, default=data.get(CONF_ITEM_TYPE)): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=list(DEFAULT_ICON_MAP.keys()),
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            vol.Optional(CONF_ICON, default=data.get(CONF_ICON)): selector.IconSelector(),
-            vol.Required(CONF_DURATION_DAYS, default=current_duration): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1, max=1825, step=1, mode=selector.NumberSelectorMode.BOX)
-            ),
-            vol.Required(CONF_START_DATE, default=current_start): selector.DateSelector(),
-            vol.Optional(CONF_EXPIRY_DATE_OVERRIDE, default=due_date): selector.DateSelector(),
-        })
-        return self.async_show_form(step_id="reconfigure", data_schema=schema, errors=errors)
+                return self.async_abort(reason="reconfigure_successful")
+            values.update(user_input)
+            values[CONF_EXPIRY_DATE_OVERRIDE] = user_input.get(CONF_EXPIRY_DATE_OVERRIDE)
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=_schema(values), errors=errors,
+        )
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: config_entries.ConfigEntry):
-        """Get the options flow for this handler."""
         return ConsumableOptionsFlowHandler(config_entry)
 
 
 class ConsumableOptionsFlowHandler(config_entries.OptionsFlow):
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
-        self._current_start_date: dt.date | None = None
-        self._current_duration: int | None = None
+        # OptionsFlow.config_entry is a read-only property in current Home Assistant.
+        self._entry = config_entry
 
-    async def async_step_init(self, user_input: dict | None = None) -> FlowResult:
-        data = self.config_entry.data
-        options = self.config_entry.options
-
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        values = _defaults(self._entry)
+        errors = {}
         if user_input is not None:
-            name = user_input.get(CONF_NAME)
-            if name is None:
-                name = data.get(CONF_NAME, "")
-            else:
-                name = name.strip()
-
-            item_type = (
-                user_input[CONF_ITEM_TYPE]
-                if CONF_ITEM_TYPE in user_input and user_input[CONF_ITEM_TYPE] is not None
-                else data.get(CONF_ITEM_TYPE)
-            )
-            icon = (
-                user_input[CONF_ICON]
-                if CONF_ICON in user_input and user_input[CONF_ICON] is not None
-                else data.get(CONF_ICON)
-            )
-            duration_in = (
-                user_input[CONF_DURATION_DAYS]
-                if CONF_DURATION_DAYS in user_input and user_input[CONF_DURATION_DAYS] is not None
-                else options.get(CONF_DURATION_DAYS)
-            )
-            duration = int(duration_in)
-            start_in = (
-                user_input[CONF_START_DATE]
-                if CONF_START_DATE in user_input and user_input[CONF_START_DATE] is not None
-                else options.get(CONF_START_DATE)
-            )
-            start_date = start_in
-            expiry_override = user_input.get(CONF_EXPIRY_DATE_OVERRIDE)
-
-            if isinstance(start_date, str):
-                start_date = dt.date.fromisoformat(start_date)
-            if isinstance(expiry_override, str):
-                expiry_override = dt.date.fromisoformat(expiry_override)
-
-            if expiry_override and self._current_start_date is not None:
-                default_due = self._current_start_date + dt.timedelta(
-                    days=self._current_duration or 0
+            data, options, errors = _normalize(user_input, values)
+            if not errors:
+                self.hass.config_entries.async_update_entry(
+                    self._entry, title=data[CONF_NAME], data={**self._entry.data, **data},
                 )
-                if expiry_override != default_due:
-                    start_date = expiry_override - dt.timedelta(days=duration)
-
-            new_data = data.copy()
-            new_data.update({
-                CONF_NAME: name,
-                CONF_ITEM_TYPE: item_type,
-                CONF_ICON: icon,
-            })
-            self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
-
-            new_options = options.copy()
-            new_options.update({
-                CONF_DURATION_DAYS: duration,
-                CONF_START_DATE: start_date.isoformat()
-                if hasattr(start_date, "isoformat")
-                else str(start_date),
-            })
-            return self.async_create_entry(title="", data=new_options)
-
-        # Parse existing date
-        try:
-            current_date = options.get(CONF_START_DATE)
-            if isinstance(current_date, str):
-                year, month, day = map(int, current_date.split("-"))
-                current_date = dt.date(year, month, day)
-        except Exception:
-            current_date = dt.date.today()
-
-        duration = int(options.get(CONF_DURATION_DAYS, 90))
-        due_date = current_date + dt.timedelta(days=duration)
-        self._current_start_date = current_date
-        self._current_duration = duration
-
-        schema = vol.Schema({
-            vol.Optional(CONF_NAME, default=data.get(CONF_NAME)): selector.TextSelector(),
-            vol.Optional(CONF_ITEM_TYPE, default=data.get(CONF_ITEM_TYPE)): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=list(DEFAULT_ICON_MAP.keys()),
-                    mode=selector.SelectSelectorMode.DROPDOWN
-                )
-            ),
-            vol.Optional(CONF_ICON, default=data.get(CONF_ICON)): selector.IconSelector(),
-            vol.Optional(CONF_DURATION_DAYS, default=duration): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1, max=1825, step=1, mode=selector.NumberSelectorMode.BOX)
-            ),
-            vol.Optional(CONF_START_DATE, default=current_date): selector.DateSelector(),
-            vol.Optional(CONF_EXPIRY_DATE_OVERRIDE, default=due_date): selector.DateSelector(),
-        })
-        return self.async_show_form(step_id="init", data_schema=schema)
+                return self.async_create_entry(title="", data=merge_entry_options(
+                    self._entry, **options,
+                ))
+            values.update(user_input)
+            values[CONF_EXPIRY_DATE_OVERRIDE] = user_input.get(CONF_EXPIRY_DATE_OVERRIDE)
+        return self.async_show_form(step_id="init", data_schema=_schema(values), errors=errors)

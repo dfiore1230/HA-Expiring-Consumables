@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 import logging
 
-from .const import DOMAIN, CONF_NAME, CONF_START_DATE
+from .const import DOMAIN, CONF_NAME, CONF_START_DATE, CONF_EXPIRY_DATE_OVERRIDE
 from .util import merge_entry_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,7 +54,9 @@ class MarkReplacedButton(ButtonEntity):
 
     async def async_press(self) -> None:
         today = dt.date.today().isoformat()
-        options = merge_entry_options(self.entry, **{CONF_START_DATE: today})
+        options = merge_entry_options(
+            self.entry, **{CONF_START_DATE: today, CONF_EXPIRY_DATE_OVERRIDE: None}
+        )
         _LOGGER.debug(
             "MarkReplacedButton pressed for entry %s; updating start_date to %s",
             self.entry.entry_id,

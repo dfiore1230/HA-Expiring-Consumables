@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any
 import logging
+from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.sensor.const import SensorStateClass
@@ -20,7 +20,10 @@ from .const import (
     CONF_DURATION_DAYS,
     CONF_START_DATE,
     CONF_ICON,
+    CONF_SCHEDULE,
+    SCHEDULE_INTERVAL,
 )
+from .util import due_date, merge_entry_options
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,55 +84,46 @@ class ConsumableExpirationSensor(SensorEntity):
 
     @property
     def native_value(self) -> int | None:
-        duration, start_date = self._get_params()
-        if not duration or not start_date:
+        start_date, expiry = self._get_dates()
+        if start_date is None or expiry is None:
             return None
         now = dt_util.now().date()
-        elapsed = (now - start_date).days
-        remaining = max(duration - elapsed, 0)
-        return remaining
+        return max((expiry - now).days, 0)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        duration, start_date = self._get_params()
-        if not duration or not start_date:
+        start_date, expiry = self._get_dates()
+        if start_date is None or expiry is None:
             return {}
-        due_date = start_date + dt.timedelta(days=duration)
+        duration = (expiry - start_date).days
         now = dt_util.now().date()
         elapsed = (now - start_date).days
-        percent_used = min(100.0, max(0.0, (elapsed / duration) * 100.0)) if duration else None
+        percent_used = (
+            min(100.0, max(0.0, (elapsed / duration) * 100.0))
+            if duration > 0 else (100.0 if now >= expiry else 0.0)
+        )
         return {
             "start_date": start_date.isoformat(),
-            "duration_days": duration,
-            "due_date": due_date.isoformat(),
+            "duration_days": self.entry.options.get(
+                CONF_DURATION_DAYS, self.entry.data.get(CONF_DURATION_DAYS)
+            ),
+            "schedule": self.entry.options.get(CONF_SCHEDULE, SCHEDULE_INTERVAL),
+            "due_date": expiry.isoformat(),
             "days_elapsed": max(elapsed, 0),
             "percent_used": round(percent_used, 1) if percent_used is not None else None,
-            "expired": (now >= due_date),
+            "expired": (now >= expiry),
         }
 
-    def _get_params(self) -> tuple[int | None, dt.date | None]:
-        duration = self.entry.options.get(CONF_DURATION_DAYS) or self.entry.data.get(CONF_DURATION_DAYS)
-        start = self.entry.options.get(CONF_START_DATE) or self.entry.data.get(CONF_START_DATE)
-        if isinstance(start, str):
-            try:
-                y, m, d = map(int, start.split("-"))
-                start_date = dt.date(y, m, d)
-            except Exception:
-                _LOGGER.debug("Failed to parse start_date '%s' for %s", start, self.entry.entry_id)
-                start_date = None
-        elif isinstance(start, dt.date):
-            start_date = start
-        else:
-            start_date = None
+    def _get_dates(self) -> tuple[dt.date | None, dt.date | None]:
+        options = merge_entry_options(self.entry)
         try:
-            duration = int(duration) if duration is not None else None
-        except Exception:
-            _LOGGER.debug("Invalid duration '%s' for %s", duration, self.entry.entry_id)
-            duration = None
-        _LOGGER.debug(
-            "Parsed params for %s: duration=%s, start_date=%s",
-            self.entry.entry_id,
-            duration,
-            start_date,
-        )
-        return duration, start_date
+            start_date = dt.date.fromisoformat(str(options[CONF_START_DATE]))
+            expiry = due_date(options)
+            _LOGGER.debug(
+                "Parsed dates for %s: start_date=%s, due_date=%s",
+                self.entry.entry_id, start_date, expiry,
+            )
+            return start_date, expiry
+        except (KeyError, ValueError, TypeError, OverflowError) as err:
+            _LOGGER.error("Invalid schedule for consumable %s: %s", self.entry.entry_id, err)
+            return None, None

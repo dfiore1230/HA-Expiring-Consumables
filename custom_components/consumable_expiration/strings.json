@@ -4,48 +4,71 @@
     "step": {
       "user": {
         "title": "Add a consumable",
-        "description": "Create a sensor that counts days remaining until replacement is due.",
+        "description": "Choose a schedule: every N days (14 for two weeks), a day of the month, or an ordinal weekday. Only the fields for the selected schedule apply. Type a custom item type if needed.",
         "data": {
           "name": "Name",
           "item_type": "Item type",
           "icon": "Icon",
           "duration_days": "Duration (days)",
+          "schedule": "Replacement schedule",
+          "month_day": "Day of month (monthly day schedule)",
+          "week_ordinal": "Week occurrence (monthly weekday schedule)",
+          "weekday": "Weekday (monthly weekday schedule)",
           "start_date": "Start date",
           "expiry_date_override": "Expiry date override"
         }
       },
       "reconfigure": {
-        "title": "Reconfigure consumable",
-        "description": "Update name, type, duration, start date, icon, or override expiry date.",
+        "title": "Edit consumable",
+        "description": "Edit the schedule or set an expiry override without changing the replacement date. Clear the override to use the schedule again. Mark Replaced also clears it. For monthly schedules, use day of month, or week occurrence and weekday. Other schedule fields are ignored.",
         "data": {
           "name": "Name",
-          "item_type": "Item type",
+          "item_type": "Item type (or enter a custom value)",
           "icon": "Icon",
-          "duration_days": "Duration (days)",
-          "start_date": "Start date",
-          "expiry_date_override": "Expiry date override"
+          "duration_days": "Duration (days, interval schedule)",
+          "schedule": "Replacement schedule",
+          "month_day": "Day of month (monthly day schedule)",
+          "week_ordinal": "Week occurrence (monthly weekday schedule)",
+          "weekday": "Weekday (monthly weekday schedule)",
+          "start_date": "Start / replacement date",
+          "expiry_date_override": "Expiry date override (clear to use schedule)"
         }
       }
     },
     "error": {
-      "invalid_duration": "Duration must be at least 1 day."
+      "invalid_duration": "Duration must be a whole number from 1 to 1825 days.",
+      "invalid_name": "Enter a non-empty name.",
+      "invalid_date": "Enter a valid date.",
+      "invalid_schedule": "Choose a valid schedule value."
     },
-    "abort": {}
+    "abort": {
+      "reconfigure_successful": "Consumable updated successfully."
+    }
   },
   "options": {
     "step": {
       "init": {
         "title": "Edit consumable",
-        "description": "Update name, type, duration, start date, icon, or override expiry date.",
+        "description": "Edit the schedule or set an expiry override without changing the replacement date. Clear the override to use the schedule again. Mark Replaced also clears it. For monthly schedules, use day of month, or week occurrence and weekday. Other schedule fields are ignored.",
         "data": {
           "name": "Name",
-          "item_type": "Item type",
+          "item_type": "Item type (or enter a custom value)",
           "icon": "Icon",
-          "duration_days": "Duration (days)",
-          "start_date": "Start date",
-          "expiry_date_override": "Expiry date override"
+          "duration_days": "Duration (days, interval schedule)",
+          "schedule": "Replacement schedule",
+          "month_day": "Day of month (monthly day schedule)",
+          "week_ordinal": "Week occurrence (monthly weekday schedule)",
+          "weekday": "Weekday (monthly weekday schedule)",
+          "start_date": "Start / replacement date",
+          "expiry_date_override": "Expiry date override (clear to use schedule)"
         }
       }
+    },
+    "error": {
+      "invalid_duration": "Duration must be a whole number from 1 to 1825 days.",
+      "invalid_name": "Enter a non-empty name.",
+      "invalid_date": "Enter a valid date.",
+      "invalid_schedule": "Choose a valid schedule value."
     }
   },
   "entity": {
@@ -67,15 +90,15 @@
     },
     "set_duration": {
       "name": "Set duration (days)",
-      "description": "Update the duration in days for a consumable entity."
+      "description": "Set the duration and switch to an every-N-days schedule."
     },
     "mark_replaced": {
       "name": "Mark replaced today",
-      "description": "Sets the start date to today."
+      "description": "Sets the start date to today and clears the expiry override."
     },
     "set_expiry_date": {
       "name": "Set expiry date",
-      "description": "Set the expiry/due date for a consumable entity (YYYY-MM-DD)."
+      "description": "Override the next due date without changing the replacement date or schedule."
     }
   }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- Fix options editing on current Home Assistant and correctly update existing entries through Reconfigure.
+- Persist expiry overrides independently of replacement dates; clear them when an item is marked replaced.
+- Expand the built-in item types and accept custom types in setup and editing.
+- Add every-N-days, monthly day-of-month, and monthly ordinal-weekday schedules.
+- Keep overdue monthly items expired until replacement and handle shorter months and leap years.
+
 ## 0.1.22 - 2026-02-18
 - Added the ability to modify the entity duration
 - Added logging

@@ -13,6 +13,9 @@ from .const import (
     DOMAIN,
     CONF_DURATION_DAYS,
     CONF_START_DATE,
+    CONF_EXPIRY_DATE_OVERRIDE,
+    CONF_SCHEDULE,
+    SCHEDULE_INTERVAL,
 )
 from .util import merge_entry_options
 
@@ -132,12 +135,9 @@ def _register_services(hass: HomeAssistant) -> None:
         entry = await _resolve_entry_from_entity(hass, entity_id)
         if not entry:
             return
-        duration = entry.options.get(CONF_DURATION_DAYS) or entry.data.get(CONF_DURATION_DAYS)
-        if not duration:
-            _LOGGER.debug("Duration missing for %s", entity_id)
-            raise vol.Invalid("Duration not configured")
-        start_date = new_expiry - dt.timedelta(days=duration)
-        options = merge_entry_options(entry, **{CONF_START_DATE: start_date.isoformat()})
+        options = merge_entry_options(
+            entry, **{CONF_EXPIRY_DATE_OVERRIDE: new_expiry.isoformat()}
+        )
         _LOGGER.debug(
             "Updating entry %s options to %s for expiry", entry.entry_id, options
         )
@@ -150,7 +150,9 @@ def _register_services(hass: HomeAssistant) -> None:
         entry = await _resolve_entry_from_entity(hass, entity_id)
         if not entry:
             return
-        options = merge_entry_options(entry, **{CONF_DURATION_DAYS: days})
+        options = merge_entry_options(
+            entry, **{CONF_DURATION_DAYS: days, CONF_SCHEDULE: SCHEDULE_INTERVAL}
+        )
         _LOGGER.debug("Updating entry %s options to %s", entry.entry_id, options)
         hass.config_entries.async_update_entry(entry, options=options)
 
@@ -161,7 +163,9 @@ def _register_services(hass: HomeAssistant) -> None:
         if not entry:
             return
         today = dt.date.today().isoformat()
-        options = merge_entry_options(entry, **{CONF_START_DATE: today})
+        options = merge_entry_options(
+            entry, **{CONF_START_DATE: today, CONF_EXPIRY_DATE_OVERRIDE: None}
+        )
         _LOGGER.debug("Updating entry %s options to %s", entry.entry_id, options)
         hass.config_entries.async_update_entry(entry, options=options)
 
