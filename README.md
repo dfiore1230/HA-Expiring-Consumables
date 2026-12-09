@@ -47,6 +47,7 @@ Clear the override field when editing to return to the normal schedule. **Mark R
 Existing consumables retain their duration-based schedule until you change it. Previously saved overrides that back-calculated a start date remain unchanged; enter a new override to use the new behavior.
 
 ## Changelog
+- **0.1.23** - Fix editing, add persistent expiry overrides, expand item types with custom values, and add monthly replacement schedules.
 - **0.1.22** - Added the ability to modify the entity duration, added logging
 - **0.1.21** - Added update_expiry service, set idle staticlly on restart
 - **0.1.20** - Maybe this time it will work??

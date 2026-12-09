@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.23 - 2026-12-09
 - Fix options editing on current Home Assistant and correctly update existing entries through Reconfigure.
 - Persist expiry overrides independently of replacement dates; clear them when an item is marked replaced.
 - Expand the built-in item types and accept custom types in setup and editing.
